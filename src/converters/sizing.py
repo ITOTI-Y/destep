@@ -31,6 +31,7 @@ class MappingItem:
     winter: str = 'Htg 99.6% Condns DB'
     summer: str = 'Clg .4% Condns DB=>MWB'
     monthly_summer: str = '.4% Condns DB=>MCWB'
+    summer_dewpoint: str = 'Clg .4% Condns DP=>MDB'
 
 
 DESIGN_DAY_NAME_PATTERNS: tuple[str, ...] = (
@@ -38,6 +39,27 @@ DESIGN_DAY_NAME_PATTERNS: tuple[str, ...] = (
     MappingItem.summer,
     MappingItem.monthly_summer,
 )
+
+
+def select_design_days(
+    design_days: list[SizingPeriodDesignDay],
+) -> list[SizingPeriodDesignDay]:
+    selected = [
+        day
+        for day in design_days
+        if any(pattern in day.name for pattern in DESIGN_DAY_NAME_PATTERNS)
+    ]
+    if any(MappingItem.summer in day.name for day in selected):
+        return selected
+    dewpoint_days = [
+        day for day in design_days if MappingItem.summer_dewpoint in day.name
+    ]
+    if not dewpoint_days:
+        raise ValueError(
+            f'DDY has neither "{MappingItem.summer}" nor '
+            f'"{MappingItem.summer_dewpoint}" cooling design day'
+        )
+    return selected + dewpoint_days
 
 
 class SizingConverter(BaseConverter[Environment]):
@@ -95,13 +117,17 @@ class SizingConverter(BaseConverter[Environment]):
                 f'No DDY data found for city {environment.city_name}'
             )
             return False
-        for ddy_item in ddy_data.values():
-            assert isinstance(ddy_item, SizingPeriodDesignDay)
-            if any(pattern in ddy_item.name for pattern in DESIGN_DAY_NAME_PATTERNS):
-                self.idf.add(ddy_item)
-                self.stats.converted += 1
-            else:
-                self.stats.skipped += 1
+        design_days = list(ddy_data.values())
+        selected = select_design_days(design_days)
+        if not any(MappingItem.summer in day.name for day in selected):
+            self.stats.add_warning(
+                f'{environment.city_name}: no "{MappingItem.summer}" design day, '
+                f'using "{MappingItem.summer_dewpoint}"'
+            )
+        for day in selected:
+            self.idf.add(day)
+        self.stats.converted += len(selected)
+        self.stats.skipped += len(design_days) - len(selected)
         return True
 
     def set_ddy_path(self, ddy_path: Path) -> None:
