@@ -37,6 +37,7 @@ from .hvac_strategy import (
     IdealLoadsStrategy,
     MeteredIdealLoadsStrategy,
 )
+from .infiltration import InfiltrationConverter
 from .internal_gains import InternalGainsConverter
 from .schedule import ScheduleConverter
 from .sizing import SizingConverter
@@ -86,6 +87,7 @@ class ConverterManager:
         'daylighting': DaylightingConverter,
         'hvac': HVACConverter,
         'schedule': ScheduleConverter,
+        'infiltration': InfiltrationConverter,
     }
 
     def __init__(self, session: Session, building_type: str = 'default') -> None:

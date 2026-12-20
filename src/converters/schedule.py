@@ -21,6 +21,7 @@ from collections import Counter, defaultdict
 from enum import IntEnum
 from typing import Any, Final
 
+from idfpy import IDF
 from idfpy.models import (
     ScheduleCompact,
     ScheduleConstant,
@@ -328,6 +329,17 @@ def encode_schedule(
     )
 
 
+def read_design_dates(idf: IDF) -> DesignDates:
+    """Collect (month, day) -> design day types from SizingPeriod:DesignDay."""
+    collected: dict[tuple[int, int], set[str]] = defaultdict(set)
+    for design_day in idf.all_of_type(SizingPeriodDesignDay).values():
+        if design_day.day_type in (SUMMER_DESIGN_DAY, WINTER_DESIGN_DAY):
+            collected[(design_day.month, design_day.day_of_month)].add(
+                design_day.day_type
+            )
+    return {month_day: frozenset(types) for month_day, types in collected.items()}
+
+
 class ScheduleConverter(BaseConverter[ScheduleYear]):
     """Converts DeST ScheduleYear to IDF schedules and ScheduleTypeLimits.
 
@@ -357,16 +369,6 @@ class ScheduleConverter(BaseConverter[ScheduleYear]):
         self._created_type_limits: set[str] = set()
         self._design_dates: DesignDates = {}
 
-    def _read_design_dates(self) -> DesignDates:
-        """Collect (month, day) -> design day types from SizingPeriod:DesignDay."""
-        collected: dict[tuple[int, int], set[str]] = defaultdict(set)
-        for design_day in self.idf.all_of_type(SizingPeriodDesignDay).values():
-            if design_day.day_type in (SUMMER_DESIGN_DAY, WINTER_DESIGN_DAY):
-                collected[(design_day.month, design_day.day_of_month)].add(
-                    design_day.day_type
-                )
-        return {month_day: frozenset(types) for month_day, types in collected.items()}
-
     def convert_all(self) -> None:
         """Convert required ScheduleYear objects to IDF schedules.
 
@@ -392,7 +394,7 @@ class ScheduleConverter(BaseConverter[ScheduleYear]):
             logger.info('No schedules marked as required, skipping schedule conversion')
             return
 
-        self._design_dates = self._read_design_dates()
+        self._design_dates = read_design_dates(self.idf)
         if not self._design_dates:
             logger.warning(
                 'No SizingPeriod:DesignDay found; design days will use the '
