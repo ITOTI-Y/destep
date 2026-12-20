@@ -7,20 +7,20 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from idfpy.models import SizingPeriodDesignDay
 from sqlalchemy import select
 
 from src.converters.base import BaseConverter
 from src.database.models.environment import Environment
-from src.idf.models.location import SizingPeriodDesignDay
 from src.utils.ddy_downloader import DDY
 
 if TYPE_CHECKING:
+    from idfpy import IDF
     from sqlalchemy.orm import Session
 
-    from src.idf import IDF
-    from src.idf.models.location import SizingPeriodDesignDay
     from src.utils.pinyin import PinyinConverter
 
     from .manager import LookupTable
@@ -30,6 +30,36 @@ if TYPE_CHECKING:
 class MappingItem:
     winter: str = 'Htg 99.6% Condns DB'
     summer: str = 'Clg .4% Condns DB=>MWB'
+    monthly_summer: str = '.4% Condns DB=>MCWB'
+    summer_dewpoint: str = 'Clg .4% Condns DP=>MDB'
+
+
+DESIGN_DAY_NAME_PATTERNS: tuple[str, ...] = (
+    MappingItem.winter,
+    MappingItem.summer,
+    MappingItem.monthly_summer,
+)
+
+
+def select_design_days(
+    design_days: list[SizingPeriodDesignDay],
+) -> list[SizingPeriodDesignDay]:
+    selected = [
+        day
+        for day in design_days
+        if any(pattern in day.name for pattern in DESIGN_DAY_NAME_PATTERNS)
+    ]
+    if any(MappingItem.summer in day.name for day in selected):
+        return selected
+    dewpoint_days = [
+        day for day in design_days if MappingItem.summer_dewpoint in day.name
+    ]
+    if not dewpoint_days:
+        raise ValueError(
+            f'DDY has neither "{MappingItem.summer}" nor '
+            f'"{MappingItem.summer_dewpoint}" cooling design day'
+        )
+    return selected + dewpoint_days
 
 
 class SizingConverter(BaseConverter[Environment]):
@@ -53,6 +83,7 @@ class SizingConverter(BaseConverter[Environment]):
             pinyin: PinyinConverter for Chinese name conversion.
         """
         super().__init__(session, idf, lookup_table, pinyin)
+        self._ddy_path: Path | None = None
         self._created_design_days: set[int] = set()
 
     def convert_all(self) -> None:
@@ -73,7 +104,12 @@ class SizingConverter(BaseConverter[Environment]):
             True if conversion succeeded, False otherwise.
         """
         environment = instance
-        assert environment.city_name is not None
+        if environment.city_name is None:
+            self.stats.errors += 1
+            self.stats.add_warning(
+                f'No city name found for environment {environment.environment_id}'
+            )
+            return False
         ddy_data = self._get_ddy_data(environment.city_name)
         if not ddy_data:
             self.stats.errors += 1
@@ -81,22 +117,26 @@ class SizingConverter(BaseConverter[Environment]):
                 f'No DDY data found for city {environment.city_name}'
             )
             return False
-        for ddy_item in ddy_data.values():
-            assert isinstance(ddy_item, SizingPeriodDesignDay)
-            if (
-                MappingItem.winter in ddy_item.name
-                or MappingItem.summer in ddy_item.name
-            ):
-                self.idf.add(ddy_item)
-                self.stats.converted += 1
-            else:
-                self.stats.skipped += 1
+        design_days = list(ddy_data.values())
+        selected = select_design_days(design_days)
+        if not any(MappingItem.summer in day.name for day in selected):
+            self.stats.add_warning(
+                f'{environment.city_name}: no "{MappingItem.summer}" design day, '
+                f'using "{MappingItem.summer_dewpoint}"'
+            )
+        for day in selected:
+            self.idf.add(day)
+        self.stats.converted += len(selected)
+        self.stats.skipped += len(design_days) - len(selected)
         return True
+
+    def set_ddy_path(self, ddy_path: Path) -> None:
+        self._ddy_path = ddy_path
 
     def _get_ddy_data(self, city: str) -> dict:
         async def _load() -> IDF:
             async with DDY() as ddy:
-                return await ddy.get_weather_locations(city)
+                return await ddy.get_weather_locations(city, ddy_path=self._ddy_path)
 
         try:
             asyncio.get_running_loop()

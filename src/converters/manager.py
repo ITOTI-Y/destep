@@ -1,11 +1,10 @@
 from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
 
 import numpy as np
-from loguru import logger
-from sqlalchemy.orm import Session
-
-from src.idf import IDF
-from src.idf.models import (
+from idfpy import IDF
+from idfpy.models import (
     OutputControlTableStyle,
     OutputDiagnostics,
     OutputDiagnosticsDiagnosticsItem,
@@ -16,13 +15,29 @@ from src.idf.models import (
     Timestep,
     Version,
 )
+from loguru import logger
+from sqlalchemy.orm import Session
+
 from src.utils.pinyin import PinyinConverter
 
+from ._share import BUILDING_HVAC_MAP, HVACStrategyType
 from .base import BaseConverter
 from .building import BuildingConverter
 from .construction import ConstructionConverter
+from .daylighting import DaylightingConverter
 from .fenestration import FenestrationConverter
 from .hvac import HVACConverter
+from .hvac_data import (
+    METERED_IDEAL_LOADS_CONFIGS,
+    load_central_plant_config,
+)
+from .hvac_strategy import (
+    FanCoilCentralPlantStrategy,
+    HVACStrategy,
+    IdealLoadsStrategy,
+    MeteredIdealLoadsStrategy,
+)
+from .infiltration import InfiltrationConverter
 from .internal_gains import InternalGainsConverter
 from .schedule import ScheduleConverter
 from .sizing import SizingConverter
@@ -44,8 +59,17 @@ class LookupTable:
     # REQUIRED_SCHEDULE_IDS: Set of required schedule IDs
     REQUIRED_SCHEDULE_IDS: set[int] = field(default_factory=set)
 
+    # PERCENT_SCHEDULE_IDS: Fraction schedules written as percent copies
+    PERCENT_SCHEDULE_IDS: set[int] = field(default_factory=set)
+
     # SURFACE_TO_NAME: Surface ID -> Surface Name
     SURFACE_TO_NAME: dict[int, str] = field(default_factory=dict)
+
+    # SURFACE_PART_NAMES: Surface ID -> names of split surface parts
+    SURFACE_PART_NAMES: dict[int, list[str]] = field(default_factory=dict)
+
+    # SURFACE_PART_VERTICES: Surface ID -> vertices of split surface parts
+    SURFACE_PART_VERTICES: dict[int, list[np.ndarray]] = field(default_factory=dict)
 
     # PLANE_TO_NORMAL: Plane ID -> Normal
     PLANE_TO_NORMAL: dict[int, np.ndarray] = field(default_factory=dict)
@@ -60,12 +84,15 @@ class ConverterManager:
         'surface': SurfaceConverter,
         'fenestration': FenestrationConverter,
         'internal_gains': InternalGainsConverter,
+        'daylighting': DaylightingConverter,
         'hvac': HVACConverter,
         'schedule': ScheduleConverter,
+        'infiltration': InfiltrationConverter,
     }
 
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: Session, building_type: str = 'default') -> None:
         self.session = session
+        self.building_type = building_type
         self.idf = IDF()
         self.pinyin = PinyinConverter()
         self.lookup_table = LookupTable()
@@ -73,7 +100,12 @@ class ConverterManager:
 
     def _idf_init(self) -> None:
         self.idf.add(Version())
-        self.idf.add(SimulationControl())
+        self.idf.add(
+            SimulationControl(
+                do_zone_sizing_calculation='Yes',
+                do_system_sizing_calculation='Yes',
+            )
+        )
         self.idf.add(Timestep())
 
         run_period = RunPeriod(
@@ -101,7 +133,11 @@ class ConverterManager:
         )
         self.idf.add(output_diagnostics)
 
-    def convert(self) -> IDF:
+    def convert(
+        self, output_path: Path | None = None, save: bool = True, **kwargs: Any
+    ) -> IDF:
+        if save and output_path is None:
+            raise ValueError('Output path is required when saving')
         for converter_type, converter_class in self.CONVERTER_ORDER.items():
             logger.info(f'Converting {converter_type}...')
             converter = converter_class(
@@ -110,6 +146,44 @@ class ConverterManager:
                 lookup_table=self.lookup_table,
                 pinyin=self.pinyin,
             )
+            if isinstance(converter, SizingConverter):
+                ddy_path = kwargs.get('ddy_path')
+                if ddy_path is not None:
+                    converter.set_ddy_path(Path(ddy_path))
+            if isinstance(converter, HVACConverter):
+                converter.set_strategy(self._resolve_hvac_strategy())
+            if isinstance(converter, InternalGainsConverter):
+                converter.set_building_type(self.building_type)
             converter.convert_all()
-
+        if save:
+            self.idf.save(output_path if output_path else Path('.'))
         return self.idf
+
+    def _resolve_hvac_strategy(
+        self,
+    ) -> HVACStrategy:
+        building_type = self.building_type.lower()
+        strategy_type = BUILDING_HVAC_MAP.get(
+            building_type,
+            BUILDING_HVAC_MAP['default'],
+        )
+        logger.info(
+            f"Building type '{self.building_type}' -> HVAC strategy '{strategy_type}'"
+        )
+
+        match strategy_type:
+            case HVACStrategyType.IDEAL_LOADS:
+                return IdealLoadsStrategy()
+            case HVACStrategyType.METERED_IDEAL_LOADS:
+                config = METERED_IDEAL_LOADS_CONFIGS.get(building_type)
+                if config is None:
+                    raise ValueError(
+                        'Missing metered Ideal Loads profile for '
+                        f'building type: {building_type}'
+                    )
+                return MeteredIdealLoadsStrategy(config)
+            case HVACStrategyType.FAN_COIL:
+                config = load_central_plant_config(self.session)
+                return FanCoilCentralPlantStrategy(config)
+            case _:
+                raise ValueError(f'Unsupported HVAC strategy: {strategy_type}')
