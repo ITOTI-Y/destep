@@ -170,3 +170,29 @@ def test_excessive_lighting_is_replaced(converter: InternalGainsConverter) -> No
     _convert(converter, _room_type(name='高档商店店铺', l_maxpower=45.0))
 
     assert _only(converter, Lights).watts_per_floor_area == 21.0
+
+
+@pytest.mark.parametrize(
+    ('building_type', 'name', 'power', 'per_area'),
+    [
+        ('mall', '高档商店店铺', 10.0, 1),
+        ('mall', '高档商店店铺', 900.0, 0),
+        ('HighS', '起居室', 7.0, 1),
+        ('sch', '走廊', 2.0, 1),
+    ],
+)
+def test_valid_lighting_is_kept(
+    converter: InternalGainsConverter,
+    building_type: str,
+    name: str,
+    power: float,
+    per_area: int,
+) -> None:
+    converter.set_building_type(building_type)
+    _convert(converter, _room_type(name=name, l_maxpower=power, l_per_area=per_area))
+
+    lights = _only(converter, Lights)
+    if per_area:
+        assert lights.watts_per_floor_area == power
+    else:
+        assert lights.lighting_level == power

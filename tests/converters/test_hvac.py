@@ -70,6 +70,8 @@ def test_thermostat_uses_room_type_setpoints(
     )
     required_ids = converter.lookup_table.REQUIRED_SCHEDULE_IDS
     assert required_ids == {10, 7}
+    schedule_pairs = converter.lookup_table.THERMOSTAT_SCHEDULE_PAIRS
+    assert schedule_pairs == {(10, 7)}
 
 
 @pytest.mark.parametrize('flow', [None, 0.0])

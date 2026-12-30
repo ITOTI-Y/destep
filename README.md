@@ -50,16 +50,17 @@ uv run destep check-schema --accdb-path examples/LH_Guangzhou_2015.accdb
 
 Default paths resolve relative to the working directory and can be overridden via environment variables (see `src/config.py`):
 
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `DESTEP_PROJECT_ROOT` | `.` | Project root |
-| `DESTEP_DATABASE_DIR` | `database/` | Input .accdb files |
-| `DESTEP_UCANACCESS_PATH` | `driver/` | UCanAccess JDBC driver |
-| `DESTEP_OUTPUT_DIR` | `output/` | Run outputs |
-| `DESTEP_DDY_DIR` | `output/ddy/` | Design day files |
-| `DESTEP_WEATHER_DIR` | `output/weather/` | Weather files |
-| `DESTEP_IDF_DIR` | `output/idf/` | Generated IDF files |
-| `DESTEP_LOG_DIR` | `log/` | Log files |
+
+| Variable                 | Default           | Purpose                |
+| -------------------------- | ------------------- | ------------------------ |
+| `DESTEP_PROJECT_ROOT`    | `.`               | Project root           |
+| `DESTEP_DATABASE_DIR`    | `database/`       | Input .accdb files     |
+| `DESTEP_UCANACCESS_PATH` | `driver/`         | UCanAccess JDBC driver |
+| `DESTEP_OUTPUT_DIR`      | `output/`         | Run outputs            |
+| `DESTEP_DDY_DIR`         | `output/ddy/`     | Design day files       |
+| `DESTEP_WEATHER_DIR`     | `output/weather/` | Weather files          |
+| `DESTEP_IDF_DIR`         | `output/idfs/`    | Generated IDF files    |
+| `DESTEP_LOG_DIR`         | `log/`            | Log files              |
 
 ## Project Structure
 

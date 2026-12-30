@@ -54,6 +54,28 @@ def zone_closure_residual(polygons: list[np.ndarray]) -> tuple[float, float]:
     return residual, total_area
 
 
+def zone_moment_residual(polygons: list[np.ndarray]) -> float:
+    """Return the first-moment closure residual in m2, scaled by the zone radius.
+
+    Over a closed polyhedron the integral of position times outward normal is
+    the volume times the identity matrix. The deviation from that form reveals
+    openings whose area vectors cancel, such as the missing walls between a
+    floor and a ceiling, and is likewise unaffected by T-junctions.
+    """
+    if not polygons:
+        return 0.0
+    points = np.concatenate(polygons)
+    center = (points.min(axis=0) + points.max(axis=0)) / 2.0
+    radius = np.linalg.norm(points - center, axis=1).max()
+    moment = np.zeros((3, 3))
+    for polygon in polygons:
+        a, b, c = polygon[0], polygon[1:-1], polygon[2:]
+        centroids = (a + b + c) / 3.0 - center
+        moment += centroids.T @ np.cross(b - a, c - a) / 2.0
+    deviation = moment - np.eye(3) * np.trace(moment) / 3.0
+    return float(np.linalg.norm(deviation) / radius)
+
+
 def is_zone_open(residual: float, total_area: float) -> bool:
     return (
         total_area == 0.0
@@ -161,12 +183,16 @@ class SurfaceConverter(BaseConverter[Room]):
             if door.side2 is not None:
                 self._surface_to_fenestration[door.side2] = door
 
-    def convert_all(self) -> None:
+    def _load_rooms(self) -> list[Room]:
+        """Load all rooms and prepare the surfaces that adjacent rooms refer to."""
         stmt = select(Room).options(selectinload(Room.surfaces))
         rooms = list(self.session.execute(stmt).scalars().all())
         self._room_surfaces = self._assign_room_surfaces(rooms)
         self._prepare_surface_parts(rooms)
-        for room in rooms:
+        return rooms
+
+    def convert_all(self) -> None:
+        for room in self._load_rooms():
             if self.convert_one(room):
                 logger.info(f'Converted room {room.id}')
                 self.stats.converted += 1
@@ -178,6 +204,8 @@ class SurfaceConverter(BaseConverter[Room]):
 
     def convert_one(self, instance: Room) -> bool:
         room = instance
+        if not self._room_surfaces:
+            self._load_rooms()
         surfaces = self._room_surfaces[room.id]
         normals = self._get_cached_normals(surfaces)
         zone_polygons: list[np.ndarray] = []
@@ -250,10 +278,12 @@ class SurfaceConverter(BaseConverter[Room]):
                 continue
 
         residual, total_area = zone_closure_residual(zone_polygons)
-        if is_zone_open(residual, total_area):
+        moment_residual = zone_moment_residual(zone_polygons)
+        if is_zone_open(max(residual, moment_residual), total_area):
             self.stats.add_warning(
                 f'Room {room.id} ({room.name}) is not enclosed: area vector '
-                f'residual {residual:.3f} m2 of {total_area:.1f} m2 total'
+                f'residual {residual:.3f} m2, moment residual '
+                f'{moment_residual:.3f} m2 of {total_area:.1f} m2 total'
             )
             return False
         return True

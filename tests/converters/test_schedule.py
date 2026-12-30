@@ -1,20 +1,18 @@
 import pytest
 from idfpy import IDF
-from idfpy.models import ScheduleConstant
+from idfpy.models import ScheduleCompact, ScheduleConstant
 
 from src.converters._share import PERCENT_SCHEDULE_PREFIX
 from src.converters.manager import LookupTable
 from src.converters.schedule import (
     DAYS_PER_YEAR,
     SUMMER_DESIGN_DAY,
-    SUMMER_MONTHS,
     WINTER_DESIGN_DAY,
-    WINTER_MONTHS,
     DayProfile,
     ScheduleConverter,
     _day_profiles,
-    _design_day_profile,
     _exact_fields,
+    typical_design_days,
 )
 from src.database.models.schedule import ScheduleYear
 from src.utils.pinyin import PinyinConverter
@@ -37,10 +35,8 @@ def profiles() -> list[DayProfile]:
 
 @pytest.fixture
 def design_profiles(profiles: list[DayProfile]) -> dict[str, DayProfile]:
-    return {
-        SUMMER_DESIGN_DAY: _design_day_profile(profiles, SUMMER_MONTHS),
-        WINTER_DESIGN_DAY: _design_day_profile(profiles, WINTER_MONTHS),
-    }
+    design_days = typical_design_days([profiles])
+    return {day_type: profiles[index] for day_type, index in design_days.items()}
 
 
 def _block(fields: list[str], through: str) -> list[str]:
@@ -87,3 +83,68 @@ def test_percent_copy_scales_fraction_schedule() -> None:
     name = converter.make_name(PERCENT_SCHEDULE_PREFIX, 14, 'rh')
     copy = converter.idf.all_of_type(ScheduleConstant)[name]
     assert copy.hourly_value == pytest.approx(60.0)
+
+
+def _summer_setpoints(
+    day_types: list[tuple[tuple[float, ...], int]],
+) -> list[list[float]]:
+    """Yearly schedules holding each constant setpoint combination for some days."""
+    summer = [setpoints for setpoints, days in day_types for _ in range(days)]
+    first_day = 151  # 1 June
+    by_day = [day_types[0][0]] * DAYS_PER_YEAR
+    by_day[first_day : first_day + len(summer)] = summer
+    return [
+        [value for value in column for _ in range(24)]
+        for column in zip(*by_day, strict=True)
+    ]
+
+
+@pytest.mark.parametrize(
+    ('pairs', 'day_types', 'expected'),
+    [
+        (
+            {(1, 2)},
+            [((24, 26), 40), ((24, 25), 21), ((18, 20), 41), ((16, 20), 20)],
+            {1: 18, 2: 20},
+        ),
+        (
+            {(1, 2), (1, 3)},
+            [
+                ((24, 26, 27), 40),
+                ((24, 25, 28), 21),
+                ((18, 20, 22), 41),
+                ((16, 20, 22), 20),
+            ],
+            {1: 18, 2: 20, 3: 22},
+        ),
+    ],
+)
+def test_thermostat_design_day_setpoints_come_from_one_day(
+    pairs: set[tuple[int, int]],
+    day_types: list[tuple[tuple[float, ...], int]],
+    expected: dict[int, float],
+) -> None:
+    schedules = [
+        ScheduleYear(schedule_id=id_, name=f's{id_}', type=4, data=data)
+        for id_, data in enumerate(_summer_setpoints(day_types), start=1)
+    ]
+    converter = object.__new__(ScheduleConverter)
+    converter.idf = IDF()
+    converter.lookup_table = LookupTable(THERMOSTAT_SCHEDULE_PAIRS=pairs)
+    converter.pinyin = PinyinConverter()
+    converter._design_dates = {(7, 21): frozenset({SUMMER_DESIGN_DAY})}
+    converter._thermostat_design_days = converter._select_thermostat_design_days(
+        schedules
+    )
+
+    for schedule in schedules:
+        assert converter.convert_one(schedule)
+        name = converter.lookup_table.SCHEDULE_TO_NAME[schedule.schedule_id]
+        compact = converter.idf.all_of_type(ScheduleCompact)[name]
+        assert compact.data is not None
+        fields = [str(item.field) for item in compact.data]
+        start = fields.index(f'For: {SUMMER_DESIGN_DAY}')
+        assert fields[start + 1 : start + 3] == [
+            'Until: 24:00',
+            str(expected[schedule.schedule_id]),
+        ]

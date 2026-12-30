@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import datetime
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from enum import IntEnum
 from typing import Any, Final
 
@@ -62,6 +63,7 @@ WINTER_DESIGN_DAY = 'WinterDesignDay'
 
 type DayProfile = tuple[float, ...]
 type DesignDates = dict[tuple[int, int], frozenset[str]]
+type DesignDayIndices = dict[str, int]
 
 
 class DestScheduleType(IntEnum):
@@ -184,18 +186,43 @@ def _day_profiles(values: list[float]) -> list[DayProfile]:
     ]
 
 
-def _design_day_profile(
-    profiles: list[DayProfile],
-    months: frozenset[int],
-) -> DayProfile:
-    """Most frequent non-zero in-season daily profile, i.e. a typical working day."""
-    in_season = [
-        profile
-        for profile, day in zip(profiles, DAYS_OF_YEAR, strict=True)
+def _typical_day(schedules: list[list[DayProfile]], months: frozenset[int]) -> int:
+    """Index of a typical in-season working day shared by the schedules.
+
+    It is the day with the most frequent combination of daily profiles, among
+    the days on which the fewest schedules are zero all day.
+    """
+    combinations = {
+        index: tuple(profiles[index] for profiles in schedules)
+        for index, day in enumerate(DAYS_OF_YEAR)
         if day.month in months
-    ]
-    non_zero = [profile for profile in in_season if any(v != 0 for v in profile)]
-    return Counter(non_zero or in_season).most_common(1)[0][0]
+    }
+    counts = Counter(combinations.values())
+    return max(
+        combinations,
+        key=lambda index: (
+            sum(any(profile) for profile in combinations[index]),
+            counts[combinations[index]],
+        ),
+    )
+
+
+def typical_design_days(schedules: list[list[DayProfile]]) -> DesignDayIndices:
+    """Typical day index of each design day type, shared by the schedules."""
+    return {
+        SUMMER_DESIGN_DAY: _typical_day(schedules, SUMMER_MONTHS),
+        WINTER_DESIGN_DAY: _typical_day(schedules, WINTER_MONTHS),
+    }
+
+
+def _linked_schedules(pairs: set[tuple[int, int]]) -> list[set[int]]:
+    """Group schedule IDs that are connected through shared thermostat pairs."""
+    groups: list[set[int]] = []
+    for pair in pairs:
+        linked = [group for group in groups if not group.isdisjoint(pair)]
+        groups = [group for group in groups if group.isdisjoint(pair)]
+        groups.append(set(pair).union(*linked))
+    return groups
 
 
 def _until_fields(profile: DayProfile) -> list[str]:
@@ -310,17 +337,24 @@ def _weekly_fields(
 
 
 def encode_schedule(
-    values: list[float], design_dates: DesignDates
+    values: list[float],
+    design_dates: DesignDates,
+    design_days: DesignDayIndices | None = None,
 ) -> float | list[str]:
-    """Return the constant value, or the shorter Schedule:Compact encoding."""
+    """Return the constant value, or the shorter Schedule:Compact encoding.
+
+    Design days use the profiles of the days in design_days, by default the
+    typical days of this schedule alone.
+    """
     profiles = _day_profiles(values)
     distinct = {value for profile in profiles for value in profile}
     if len(distinct) == 1:
         return distinct.pop()
 
+    if design_days is None:
+        design_days = typical_design_days([profiles])
     design_profiles = {
-        SUMMER_DESIGN_DAY: _design_day_profile(profiles, SUMMER_MONTHS),
-        WINTER_DESIGN_DAY: _design_day_profile(profiles, WINTER_MONTHS),
+        day_type: profiles[index] for day_type, index in design_days.items()
     }
     return min(
         _exact_fields(profiles, design_profiles, design_dates),
@@ -368,6 +402,7 @@ class ScheduleConverter(BaseConverter[ScheduleYear]):
         super().__init__(*args, **kwargs)
         self._created_type_limits: set[str] = set()
         self._design_dates: DesignDates = {}
+        self._thermostat_design_days: dict[int, DesignDayIndices] = {}
 
     def convert_all(self) -> None:
         """Convert required ScheduleYear objects to IDF schedules.
@@ -419,6 +454,8 @@ class ScheduleConverter(BaseConverter[ScheduleYear]):
                 f'database: {sorted(missing_ids)}'
             )
 
+        self._thermostat_design_days = self._select_thermostat_design_days(schedules)
+
         type_limits_needed: set[str] = set()
         for schedule in schedules:
             if schedule.schedule_id in required_ids:
@@ -449,6 +486,28 @@ class ScheduleConverter(BaseConverter[ScheduleYear]):
                 f'{len(failed_ids)} schedules failed to convert: {sorted(failed_ids)}'
             )
 
+    def _select_thermostat_design_days(
+        self, schedules: Sequence[ScheduleYear]
+    ) -> dict[int, DesignDayIndices]:
+        """Choose common design days for setpoint schedules used together.
+
+        Taking the heating and cooling setpoints of a thermostat from the same
+        day keeps them in the order they have in DeST.
+        """
+        by_id = {schedule.schedule_id: schedule for schedule in schedules}
+        design_days: dict[int, DesignDayIndices] = {}
+        for group in _linked_schedules(self.lookup_table.THERMOSTAT_SCHEDULE_PAIRS):
+            try:
+                profiles = [
+                    _day_profiles(hourly_values(by_id[id_].data)) for id_ in group
+                ]
+            except ValueError as error:
+                raise ValueError(
+                    f'Thermostat schedules {sorted(group)}: {error}'
+                ) from error
+            design_days.update(dict.fromkeys(group, typical_design_days(profiles)))
+        return design_days
+
     def convert_one(self, instance: ScheduleYear) -> bool:
         """Convert a single DeST ScheduleYear to Schedule:Constant or Compact.
 
@@ -462,7 +521,11 @@ class ScheduleConverter(BaseConverter[ScheduleYear]):
             name = self.make_name('Schedule', instance.schedule_id, instance.name)
             limits_name = self._determine_type_limits(instance)
 
-            encoded = encode_schedule(hourly_values(instance.data), self._design_dates)
+            encoded = encode_schedule(
+                hourly_values(instance.data),
+                self._design_dates,
+                self._thermostat_design_days.get(instance.schedule_id),
+            )
             if isinstance(encoded, list):
                 self.idf.add(
                     ScheduleCompact(

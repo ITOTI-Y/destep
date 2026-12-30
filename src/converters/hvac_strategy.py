@@ -405,7 +405,7 @@ class FanCoilCentralPlantStrategy:
             outdoor_air_method = 'Flow/Zone'
             outdoor_air_flow_rate_per_zone = fresh_air_flow
         else:
-            outdoor_air_method = ''
+            outdoor_air_method = 'Flow/Zone'
             outdoor_air_flow_rate_per_zone = 0.0
 
         idf.add(

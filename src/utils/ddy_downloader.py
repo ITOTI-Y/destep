@@ -109,10 +109,10 @@ class DDY:
     async def get_weather_locations(
         self, city: str, country: str | None = 'CHN', ddy_path: Path | None = None
     ) -> IDF:
-        geojson = await self._download_geojson()
-        locations = self._parse_geojson(geojson, country)
         if ddy_path is not None:
             return IDF.load(ddy_path)
+        geojson = await self._download_geojson()
+        locations = self._parse_geojson(geojson, country)
         for location in locations:
             if location.city.lower() == city.lower():
                 try:

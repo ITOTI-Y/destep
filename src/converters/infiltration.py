@@ -73,7 +73,11 @@ class InfiltrationConverter(BaseConverter[RoomRelation]):
 
         selected: dict[int, tuple[float, RoomRelation]] = {}
         for relation in relations:
-            if relation.room_id is None or relation.vent_schedule is None:
+            if (
+                relation.room_id is None
+                or relation.room_id not in self.lookup_table.ROOM_TO_ZONE
+                or relation.vent_schedule is None
+            ):
                 self.convert_one(relation)
                 continue
             _, peak_ach = self._fraction_schedule(relation.vent_schedule)

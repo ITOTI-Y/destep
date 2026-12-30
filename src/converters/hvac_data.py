@@ -306,7 +306,7 @@ def load_central_plant_config(session: Session) -> CentralPlantConfigSchema:
 
     chillers = [
         ChillerConfigSchema(
-            name=chiller.name or f'Chiller_{index}',
+            name=f'{chiller.name}_{chiller.chiller_id}',
             chiller_type='ElectricCentrifugalChiller',
             capacity_w=(
                 _require_positive(library.capacity, 'chiller capacity')
@@ -319,7 +319,7 @@ def load_central_plant_config(session: Session) -> CentralPlantConfigSchema:
     ]
     cooling_towers = [
         CoolingTowerConfigSchema(
-            name=tower.name or f'CoolingTower_{index}',
+            name=f'{tower.name}_{tower.coolingtower_id}',
             high_speed_nominal_capacity_w=(
                 _require_positive(library.capacity, 'cooling tower capacity')
                 * KILOWATTS_TO_WATTS

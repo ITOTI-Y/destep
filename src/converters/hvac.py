@@ -192,6 +192,9 @@ class HVACConverter(BaseConverter[Room]):
 
         self.lookup_table.REQUIRED_SCHEDULE_IDS.add(heating_schedule.schedule_id)
         self.lookup_table.REQUIRED_SCHEDULE_IDS.add(cooling_schedule.schedule_id)
+        self.lookup_table.THERMOSTAT_SCHEDULE_PAIRS.add(
+            (heating_schedule.schedule_id, cooling_schedule.schedule_id)
+        )
 
         heating_schedule_name = self.make_name(
             'Schedule', heating_schedule.schedule_id, heating_schedule.name

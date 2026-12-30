@@ -8,31 +8,23 @@
             "name": "Extract",
             "type": "debugpy",
             "request": "launch",
-            "program": "${workspaceFolder}/cli.py",
+            "program": "${workspaceFolder}/src/cli.py",
             "console": "integratedTerminal",
-            "args": ["extract", "--accdb", "${workspaceFolder}/database/LH_Guangzhou_2015.accdb"]
-        },
-        {
-            "name": "Code Generation",
-            "type": "debugpy",
-            "request": "launch",
-            "program": "${workspaceFolder}/cli.py",
-            "console": "integratedTerminal",
-            "args": ["codegen"]
+            "args": ["extract", "--accdb", "${workspaceFolder}/database/Guangzhou/LH_Guangzhou_2015.accdb"]
         },
         {
             "name": "Convert",
             "type": "debugpy",
             "request": "launch",
-            "program": "${workspaceFolder}/cli.py",
+            "program": "${workspaceFolder}/src/cli.py",
             "console": "integratedTerminal",
-            "args": ["convert", "--sqlite-path", "${workspaceFolder}/database/Guangzhou_CoA_2015.sqlite", "-o", "${workspaceFolder}/output/idfs/Guangzhou_CoA_2015.idf"]
+            "args": ["convert", "--sqlite-path", "${workspaceFolder}/database/Guangzhou/Guangzhou_CoA_2015.sqlite", "-o", "${workspaceFolder}/output/idfs/Guangzhou_CoA_2015.idf"]
         },
         {
             "name": "Extract All",
             "type": "debugpy",
             "request": "launch",
-            "program": "${workspaceFolder}/cli.py",
+            "program": "${workspaceFolder}/src/cli.py",
             "console": "integratedTerminal",
             "args": ["extract-all"]
         },
@@ -40,7 +32,7 @@
             "name": "Convert All",
             "type": "debugpy",
             "request": "launch",
-            "program": "${workspaceFolder}/cli.py",
+            "program": "${workspaceFolder}/src/cli.py",
             "console": "integratedTerminal",
             "args": ["convert-all"]
         },

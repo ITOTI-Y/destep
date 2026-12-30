@@ -18,11 +18,14 @@ def extract(
     ],
     output_path: Annotated[
         Path | None, Option('--output', '-o', help='Path to the output SQLite database')
-    ],
+    ] = None,
     driver_dir: Annotated[
         Path | None, Path, Option('--driver', '-d', help='Path to the driver directory')
-    ],
+    ] = None,
 ):
+    from shutil import move
+    from tempfile import TemporaryDirectory
+
     from src.database import DataExtractor
 
     path_config = PathConfig()
@@ -31,12 +34,15 @@ def extract(
     )
     driver_dir = driver_dir or path_config.ucanaccess_path
 
-    extractor = DataExtractor(
-        accdb_path=accdb_path,
-        sqlite_path=output_path,
-        ucanaccess_path=driver_dir,
-    )
-    extractor.extract_all()
+    with TemporaryDirectory() as temp_dir:
+        temp_output_path = Path(temp_dir) / f'{accdb_path.stem}.sqlite'
+        extractor = DataExtractor(
+            accdb_path=accdb_path,
+            sqlite_path=temp_output_path,
+            ucanaccess_path=driver_dir,
+        )
+        extractor.extract_all()
+        move(temp_output_path, output_path)
 
 
 @app.command()
@@ -55,7 +61,7 @@ def extract_all(
     accdb_paths = [
         path for path in accdb_paths if path.stem not in existing_sqlite_names
     ]
-    Parallel(n_jobs=cpu_count() - 1 if len(accdb_paths) > 1 else 1)(
+    Parallel(n_jobs=max(1, cpu_count() - 1) if len(accdb_paths) > 1 else 1)(
         delayed(extract)(accdb_path, output_path=None, driver_dir=None)
         for accdb_path in accdb_paths
     )
@@ -95,7 +101,7 @@ def convert(
     ],
     output_path: Annotated[
         Path | None, Option('--output-path', '-o', help='Path to the output IDF file')
-    ],
+    ] = None,
     ddy_path: Annotated[
         Path | None, Option('--ddy-path', '-d', help='Path to the DDY file')
     ] = None,
@@ -159,7 +165,8 @@ def run(
     output_dir = output_dir or path_config.output_dir / 'simulation'
 
     idf = IDF.load(idf_path)
-    raise SystemExit(simulate(idf, weather_path, output_dir=output_dir))
+    result = simulate(idf, weather_path, output_dir=output_dir)
+    raise SystemExit(0 if result.success else result.return_code)
 
 
 if __name__ == '__main__':

@@ -6,8 +6,8 @@ that the zone lights dim with the daylight admitted by the window visible
 transmittance.
 
 One reference point per zone sits in front of the largest exterior window, at
-mid-depth of the zone floor along the window's inward normal and at work-plane
-height. It controls all zone lighting with continuous dimming.
+the middle of the floor section crossed by the window's inward normal and at
+work-plane height. It controls all zone lighting with continuous dimming.
 """
 
 from __future__ import annotations
@@ -32,7 +32,8 @@ from src.converters.base import BaseConverter
 from src.database.models.building import Room
 
 WORK_PLANE_HEIGHT_M: Final[float] = 0.8
-DEPTH_FRACTIONS: Final[tuple[float, ...]] = (0.5, 0.25, 0.1)
+MIN_SECTION_LENGTH_M: Final[float] = 0.3
+FLOOR_GAP_TOLERANCE_M: Final[float] = 0.01
 SKYLIGHT_HORIZONTAL_NORMAL: Final[float] = 0.1
 DAYLIT_FENESTRATION_TYPES: Final[tuple[str, ...]] = ('Window', 'GlassDoor')
 
@@ -47,33 +48,83 @@ def _inside(point: np.ndarray, polygon: np.ndarray) -> bool:
     return bool(np.count_nonzero(crosses & (x < x_cross)) % 2)
 
 
+def _height_at(point: np.ndarray, polygon: np.ndarray) -> float:
+    """Height of the polygon plane at a plan-view point."""
+    relative = polygon - polygon[0]
+    normal = np.cross(relative, np.roll(relative, -1, axis=0)).sum(axis=0)
+    offset = (point - polygon[0, :2]) @ normal[:2]
+    return float(polygon[0, 2] - offset / normal[2])
+
+
+def _ray_spans(
+    origin: np.ndarray, direction: np.ndarray, polygon: np.ndarray
+) -> list[tuple[float, float]]:
+    """Distance intervals over which a plan-view ray lies inside the polygon."""
+    relative = polygon[:, :2] - origin
+    along = relative @ direction
+    # Rounding assigns a ray along the shared edge of two floors to one of them.
+    side = np.round(relative @ np.array([-direction[1], direction[0]]), 6)
+    along_next, side_next = np.roll(along, -1), np.roll(side, -1)
+    crosses = (side > 0) != (side_next > 0)
+    slope = (along_next - along)[crosses] / (side_next - side)[crosses]
+    distances = np.sort(along[crosses] - side[crosses] * slope)
+    return [
+        (max(float(start), 0.0), float(end))
+        for start, end in distances.reshape(-1, 2)
+        if end > 0
+    ]
+
+
+def _first_section(spans: list[tuple[float, float]]) -> tuple[float, float] | None:
+    """Nearest continuous floor section, joining the spans of adjacent floors."""
+    sections: list[tuple[float, float]] = []
+    for start, end in sorted(spans):
+        if sections and start - sections[-1][1] <= FLOOR_GAP_TOLERANCE_M:
+            sections[-1] = (sections[-1][0], max(sections[-1][1], end))
+        else:
+            sections.append((start, end))
+    return next((s for s in sections if s[1] - s[0] >= MIN_SECTION_LENGTH_M), None)
+
+
 def reference_point(
     window: FenestrationSurfaceDetailed,
     floors: list[BuildingSurfaceDetailed],
 ) -> np.ndarray | None:
     """World coordinates of the reference point, or None if none fits the floor.
 
-    The point starts at mid-depth of the floor in front of the window and moves
-    towards the window until it lies on the floor, which keeps it inside
-    L-shaped and other non-convex zones.
+    The point is the middle of the first continuous floor section crossed by
+    the window's inward normal, which keeps it inside L-shaped and other
+    non-convex zones. Below a skylight it is the window centroid. Its height is
+    measured from the floor it lies on, or from the highest one where floors
+    overlap in plan view.
     """
     polygons = [np.asarray(floor.vertices_as_tuples) for floor in floors]
-    floor_xy = np.vstack([polygon[:, :2] for polygon in polygons])
-    z = min(float(polygon[:, 2].min()) for polygon in polygons) + WORK_PLANE_HEIGHT_M
-
-    centroid = np.asarray(window.centroid)[:2]
+    point = np.asarray(window.centroid)[:2]
     outward = np.asarray(window.normal)[:2]
+
     if np.linalg.norm(outward) < SKYLIGHT_HORIZONTAL_NORMAL:
-        candidates = [centroid]
+        hit = [polygon for polygon in polygons if _inside(point, polygon[:, :2])]
     else:
         inward = -outward / np.linalg.norm(outward)
-        depth = float(((floor_xy - centroid) @ inward).max())
-        candidates = [centroid + inward * depth * f for f in DEPTH_FRACTIONS]
+        spans = [_ray_spans(point, inward, polygon) for polygon in polygons]
+        section = _first_section([span for group in spans for span in group])
+        if section is None:
+            return None
+        distance = sum(section) / 2
+        point = point + inward * distance
+        hit = [
+            polygon
+            for polygon, group in zip(polygons, spans, strict=True)
+            if any(
+                start - FLOOR_GAP_TOLERANCE_M <= distance <= end + FLOOR_GAP_TOLERANCE_M
+                for start, end in group
+            )
+        ]
 
-    for candidate in candidates:
-        if any(_inside(candidate, polygon[:, :2]) for polygon in polygons):
-            return np.array([*candidate, z])
-    return None
+    if not hit:
+        return None
+    height = max(_height_at(point, polygon) for polygon in hit)
+    return np.array([*point, height + WORK_PLANE_HEIGHT_M])
 
 
 class DaylightingConverter(BaseConverter[Room]):

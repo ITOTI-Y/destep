@@ -59,8 +59,8 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project.scripts]
-destep = "cli:app"
+destep = "src.cli:app"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src"]
-py-modules = ["cli"]
+py-modules = ["srccli"]

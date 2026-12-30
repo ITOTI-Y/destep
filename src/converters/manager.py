@@ -62,6 +62,9 @@ class LookupTable:
     # PERCENT_SCHEDULE_IDS: Fraction schedules written as percent copies
     PERCENT_SCHEDULE_IDS: set[int] = field(default_factory=set)
 
+    # THERMOSTAT_SCHEDULE_PAIRS: (heating, cooling) setpoint schedule IDs
+    THERMOSTAT_SCHEDULE_PAIRS: set[tuple[int, int]] = field(default_factory=set)
+
     # SURFACE_TO_NAME: Surface ID -> Surface Name
     SURFACE_TO_NAME: dict[int, str] = field(default_factory=dict)
 

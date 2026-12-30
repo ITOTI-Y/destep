@@ -49,14 +49,16 @@ class LightingCorrection:
 
     Attributes:
         basis: Why the DeST value is replaced, with the reference value used.
-        power_w_m2: Lighting power density replacing DeST l_maxpower, or None
-            to keep the DeST value.
+        power_w_m2: Lighting power density used when DeST l_maxpower is missing
+            or not positive.
+        max_power_w_m2: Upper limit for a DeST l_maxpower given per m2.
         use_occupant_schedule: Use the occupant schedule instead of the DeST
             lighting schedule.
     """
 
     basis: str
     power_w_m2: float | None = None
+    max_power_w_m2: float | None = None
     use_occupant_schedule: bool = False
 
 
@@ -94,6 +96,7 @@ LIGHTING_CORRECTIONS: Final[dict[str, dict[str, LightingCorrection]]] = {
                 'DeST 45 W/m2 exceeds limit; GB 50034-2013 Table 6.3.4 high-end store current value is 16.0 W/m2 + spot lighting 5 W/m2'
             ),
             power_w_m2=21.0,
+            max_power_w_m2=21.0,
         ),
     },
     'uni': {
@@ -299,19 +302,26 @@ class InternalGainsConverter(BaseConverter[Room]):
     ) -> bool:
         """Create Lights; False if the room type has no lighting.
 
-        A LightingCorrection for the room type replaces the DeST power density
-        (always per m2) and/or the schedule.
+        A LightingCorrection for the room type fills a missing or non-positive
+        DeST power, limits an excessive power density and/or replaces the
+        schedule. Other DeST values are kept.
         """
         correction = self._lighting_corrections.get(room_type.name or '')
-        if correction is not None and correction.power_w_m2 is not None:
-            maximum: float | None = correction.power_w_m2
+        maximum = room_type.l_maxpower
+        if maximum is None or maximum <= 0:
+            if correction is None or correction.power_w_m2 is None:
+                return False
+            maximum = correction.power_w_m2
             per_area = True
         else:
-            maximum = room_type.l_maxpower
-            if maximum is None or maximum <= 0:
-                return False
             _require_zero_minimum(room_type.l_minpower, 'l_minpower', room_type)
             per_area = _is_per_area(room_type.l_per_area, 'l_per_area', room_type)
+            if (
+                per_area
+                and correction is not None
+                and correction.max_power_w_m2 is not None
+            ):
+                maximum = min(maximum, correction.max_power_w_m2)
 
         if correction is not None and correction.use_occupant_schedule:
             schedule_name = self._schedule_name(
@@ -321,7 +331,9 @@ class InternalGainsConverter(BaseConverter[Room]):
             schedule_name = self._schedule_name(
                 room_type.lighting_schedule, 'l_schedule', room_type
             )
-        if correction is not None:
+        if correction is not None and (
+            correction.use_occupant_schedule or maximum != room_type.l_maxpower
+        ):
             logger.debug(
                 f'Corrected lighting of room type {room_type.name}: {correction.basis}'
             )

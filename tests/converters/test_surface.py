@@ -8,6 +8,7 @@ from src.converters.surface import (
     SurfaceType,
     is_zone_open,
     zone_closure_residual,
+    zone_moment_residual,
 )
 from src.database.models import MainEnclosure
 from src.database.models.building import Room
@@ -119,6 +120,7 @@ def test_zone_with_t_junction_is_closed() -> None:
     residual, total_area = zone_closure_residual(faces)
 
     assert not is_zone_open(residual, total_area)
+    assert not is_zone_open(zone_moment_residual(faces), total_area)
 
 
 def test_zone_with_floor_larger_than_ceiling_is_open() -> None:
@@ -266,3 +268,20 @@ def test_ground_floor_enclosure_type_follows_outward_normal(
     converter._surface_normals = {1: np.array(normal)}
 
     assert converter._determine_surface_type(surface) == expected
+
+
+@pytest.mark.parametrize(
+    'kept',
+    [
+        pytest.param([0, 1], id='floor-and-ceiling'),
+        pytest.param([2, 3, 4, 5], id='walls-only'),
+        pytest.param([0, 1, 3, 5], id='opposite-walls-missing'),
+    ],
+)
+def test_opening_with_cancelling_area_vectors_is_reported(kept: list[int]) -> None:
+    faces = _box_faces(4.0, 3.0, 2.8)
+    polygons = [faces[index] + np.array([100.0, -50.0, 30.0]) for index in kept]
+    residual, total_area = zone_closure_residual(polygons)
+    assert not is_zone_open(residual, total_area)
+
+    assert is_zone_open(zone_moment_residual(polygons), total_area)

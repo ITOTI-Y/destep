@@ -104,24 +104,23 @@ class SizingConverter(BaseConverter[Environment]):
             True if conversion succeeded, False otherwise.
         """
         environment = instance
-        if environment.city_name is None:
+        city_name = environment.city_name or 'unknown'
+        if city_name == 'unknown' and self._ddy_path is None:
             self.stats.errors += 1
             self.stats.add_warning(
-                f'No city name found for environment {environment.environment_id}'
+                'No city name found for environment and no DDY path provided.'
             )
             return False
-        ddy_data = self._get_ddy_data(environment.city_name)
+        ddy_data = self._get_ddy_data(city_name)
         if not ddy_data:
             self.stats.errors += 1
-            self.stats.add_warning(
-                f'No DDY data found for city {environment.city_name}'
-            )
+            self.stats.add_warning(f'No DDY data found for city {city_name}')
             return False
         design_days = list(ddy_data.values())
         selected = select_design_days(design_days)
         if not any(MappingItem.summer in day.name for day in selected):
             self.stats.add_warning(
-                f'{environment.city_name}: no "{MappingItem.summer}" design day, '
+                f'{city_name}: no "{MappingItem.summer}" design day, '
                 f'using "{MappingItem.summer_dewpoint}"'
             )
         for day in selected:
