@@ -12,6 +12,7 @@ from src.converters.schedule import (
     ScheduleConverter,
     _day_profiles,
     _exact_fields,
+    encode_schedule,
     typical_design_days,
 )
 from src.database.models.schedule import ScheduleYear
@@ -148,3 +149,45 @@ def test_thermostat_design_day_setpoints_come_from_one_day(
             'Until: 24:00',
             str(expected[schedule.schedule_id]),
         ]
+
+
+def test_linked_schedules_share_date_exact_encoding() -> None:
+    heating = [
+        value
+        for day in range(DAYS_PER_YEAR)
+        for value in [16.0 if day % 7 in (5, 6) else 20.0] * 24
+    ]
+    cooling = [
+        28.0 if day < 151 else 26.0 for day in range(DAYS_PER_YEAR) for _ in range(24)
+    ]
+    # 7/21 is a Saturday in the DeST calendar.
+    design_dates = {(7, 21): frozenset({SUMMER_DESIGN_DAY})}
+    design_days = typical_design_days([_day_profiles(heating), _day_profiles(cooling)])
+
+    alone = encode_schedule(heating, design_dates)
+    linked = [
+        encode_schedule(values, design_dates, design_days)
+        for values in (heating, cooling)
+    ]
+
+    assert isinstance(alone, list)
+    assert any('Monday' in field for field in alone)
+    for fields in linked:
+        assert isinstance(fields, list)
+        day_types = {field for field in fields if field.startswith('For: ')}
+        assert day_types <= {
+            'For: AllDays',
+            'For: AllOtherDays',
+            f'For: {SUMMER_DESIGN_DAY}',
+        }
+    assert isinstance(linked[0], list)
+    block = _block(linked[0], 'Through: 07/21')
+    assert block == [
+        'Through: 07/21',
+        f'For: {SUMMER_DESIGN_DAY}',
+        'Until: 24:00',
+        '20',
+        'For: AllOtherDays',
+        'Until: 24:00',
+        '16',
+    ]

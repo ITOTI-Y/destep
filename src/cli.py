@@ -42,6 +42,7 @@ def extract(
             ucanaccess_path=driver_dir,
         )
         extractor.extract_all()
+        output_path.parent.mkdir(parents=True, exist_ok=True)
         move(temp_output_path, output_path)
 
 

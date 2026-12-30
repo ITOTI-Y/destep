@@ -341,26 +341,29 @@ def encode_schedule(
     design_dates: DesignDates,
     design_days: DesignDayIndices | None = None,
 ) -> float | list[str]:
-    """Return the constant value, or the shorter Schedule:Compact encoding.
+    """Return the constant value or the Schedule:Compact fields.
 
-    Design days use the profiles of the days in design_days, by default the
-    typical days of this schedule alone.
+    Schedules used together pass their common design_days and always get the
+    date-exact encoding. The weekday encoding follows the simulation calendar,
+    so mixing the two could combine setpoints from different DeST days. A
+    schedule without design_days uses its own typical days and the shorter
+    encoding.
     """
     profiles = _day_profiles(values)
     distinct = {value for profile in profiles for value in profile}
     if len(distinct) == 1:
         return distinct.pop()
 
-    if design_days is None:
-        design_days = typical_design_days([profiles])
-    design_profiles = {
-        day_type: profiles[index] for day_type, index in design_days.items()
-    }
-    return min(
-        _exact_fields(profiles, design_profiles, design_dates),
-        _weekly_fields(profiles, design_profiles),
-        key=len,
+    typical_days = (
+        typical_design_days([profiles]) if design_days is None else design_days
     )
+    design_profiles = {
+        day_type: profiles[index] for day_type, index in typical_days.items()
+    }
+    exact = _exact_fields(profiles, design_profiles, design_dates)
+    if design_days is not None:
+        return exact
+    return min(exact, _weekly_fields(profiles, design_profiles), key=len)
 
 
 def read_design_dates(idf: IDF) -> DesignDates:
